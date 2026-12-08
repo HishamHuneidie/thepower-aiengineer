@@ -4,10 +4,6 @@ Service with LLM utils
 - Audio to text
 """
 
-import os
-
-from dotenv import load_dotenv
-
 
 class LLMService:
     def reply(self, message: str) -> str:

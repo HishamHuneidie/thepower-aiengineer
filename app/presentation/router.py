@@ -3,7 +3,6 @@ from fastapi.responses import JSONResponse
 
 from app.application.use_cases import reply_use_case
 
-
 router = APIRouter()
 
 

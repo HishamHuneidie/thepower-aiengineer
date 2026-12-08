@@ -1,6 +1,5 @@
-from app.application.llm_service import LLMService
 import app.application.graph_service as graphService
-
+from app.application.llm_service import LLMService
 
 llm_service = LLMService()
 
