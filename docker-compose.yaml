@@ -11,3 +11,16 @@ services:
       - "8000:8000"
     volumes:
       - ./app:/code/app
+    depends_on:
+      - mcp
+
+  mcp:
+    build:
+      context: .
+      dockerfile: .docker/mcp/Dockerfile
+    env_file:
+      - .env
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./mcp_server:/code/mcp_server
