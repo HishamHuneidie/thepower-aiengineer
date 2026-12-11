@@ -1,6 +1,22 @@
 name: thepower-course-m21-p20
 
 services:
+  # One-shot: reads .docker/provision/data, chunks it, embeds it and stores it in the DB. Then exits.
+  # Reuses the app image so the embedding model is the same one the app uses to query.
+  provision:
+    build:
+      context: .
+      dockerfile: .docker/app/Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /code/data
+    volumes:
+      - ./app:/code/app
+      - ./.docker/provision/data:/code/data:ro
+    command: ["python", "-m", "app.infrastructure.provision"]
+    restart: "no"
+
   app:
     build:
       context: .
@@ -12,7 +28,10 @@ services:
     volumes:
       - ./app:/code/app
     depends_on:
-      - mcp
+      mcp:
+        condition: service_started
+      provision:
+        condition: service_completed_successfully
 
   mcp:
     build:

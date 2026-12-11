@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 @dataclass
 class Document:
+    topic: str
     path: str
     content: str
     id: UUID = field(default_factory=uuid4)
