@@ -2,6 +2,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID, uuid4
 
+from pydantic import BaseModel
+
+
+class ReceivedMessage(BaseModel):
+    thread_id: str
+    message: str
+
 
 @dataclass
 class Document:
