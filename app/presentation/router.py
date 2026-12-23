@@ -14,6 +14,6 @@ def index():
 
 @router.post("/chat")
 def chat(message: ReceivedMessage):
-    response = reply_use_case(message.message)
+    response = reply_use_case(message)
 
     return JSONResponse(status_code=200, content={"message": f"LLM replies -> '{response}'"})
