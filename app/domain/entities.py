@@ -2,12 +2,26 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+
+MESSAGE_MAX_LENGTH = 2000
 
 
 class ReceivedMessage(BaseModel):
+    # Conversation id: letters, digits, "-" and "_" only (it is the memory key in the checkpointer)
+    thread_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    message: str = Field(min_length=1, max_length=MESSAGE_MAX_LENGTH)
+
+    @field_validator('message', mode='before')
+    @classmethod
+    def strip_message(cls, value):
+        # "   " counts as empty: the check of min_length runs after this
+        return value.strip() if isinstance(value, str) else value
+
+
+class ChatReply(BaseModel):
     thread_id: str
-    message: str
+    reply: str
 
 
 @dataclass

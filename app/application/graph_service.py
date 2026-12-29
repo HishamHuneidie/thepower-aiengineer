@@ -42,6 +42,11 @@ OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 # - 8: chunks are short (300 chars), and the one holding the answer often ranks 6th-7th.
 RAG_TOP_K = int(os.getenv('RAG_TOP_K', '8'))
 RAG_MAX_DISTANCE = float(os.getenv('RAG_MAX_DISTANCE', '0.75'))
+# LLM: max seconds per call and retries on network errors, so a slow provider cannot hang a request
+LLM_TIMEOUT = float(os.getenv('LLM_TIMEOUT', '30'))
+LLM_MAX_RETRIES = int(os.getenv('LLM_MAX_RETRIES', '1'))
+
+EMPTY_REPLY = 'Perdona, no he podido generar una respuesta. ¿Puedes repetir la pregunta?'
 
 TIMEZONE = ZoneInfo('Europe/Madrid')
 WEEKDAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
@@ -129,15 +134,26 @@ def answer_node(state: State) -> State:
 
 
 def extract(state: State) -> str:
-    return state['messages'][-1].content
+    """Text of the final reply; a fixed sentence if the LLM returned nothing"""
+    content = state['messages'][-1].content
+    if isinstance(content, list):  # some providers return content blocks instead of a string
+        content = ''.join(block.get('text', '') if isinstance(block, dict) else str(block) for block in content)
+    return content.strip() or EMPTY_REPLY
 
 
 # Build graph
 
-llm = ChatOpenAI(model=FAST_GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)
+llm_settings = {
+    'temperature': 0,
+    'base_url': OPENROUTER_BASE_URL,
+    'api_key': OPENROUTER_API_KEY,
+    'timeout': LLM_TIMEOUT,
+    'max_retries': LLM_MAX_RETRIES,
+}
+llm = ChatOpenAI(model=FAST_GEN_MODEL_ID, **llm_settings)
 llm = llm.bind_tools(all_tools)
 # Answer model: no tools, only writes. Uses the stronger model because it is the reply the user reads.
-answer_llm = ChatOpenAI(model=GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)
+answer_llm = ChatOpenAI(model=GEN_MODEL_ID, **llm_settings)
 
 builder = StateGraph(State)
 
