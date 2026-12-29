@@ -4,6 +4,7 @@ Shared test setup: the graph runs without network and without Supabase.
 - Memory: an in-RAM checkpointer replaces PostgresSaver.
 - LLMs: each test swaps the router and answer models for scripted fakes.
 - RAG: the PGVector search is always replaced by a fake (no embeddings model, no DB).
+- MCP: the graph tools always talk to a fake MCP (no server needed).
 """
 
 import os
@@ -23,7 +24,8 @@ from app.infrastructure import connection
 
 connection.get_checkpointer = lambda: InMemorySaver()
 
-from app.application import graph_service
+from app.application import graph_service, tools
+from app.application.mcp_service import MCPUnavailableError
 
 
 class FakeLLM:
@@ -61,6 +63,33 @@ def fake_search(monkeypatch):
     search = FakeSearch()
     monkeypatch.setattr(graph_service, 'search_chunks', search)
     return search
+
+
+class FakeMCP:
+    """Stands in for mcp_service.call_tool: answers per tool name and records every call.
+    Set `down = True` to simulate the MCP server being unreachable."""
+
+    def __init__(self):
+        self.responses: dict[str, dict] = {
+            'get_reservation': {'found': True, 'code': '1234', 'name': 'Laura Gómez', 'date': '2027-01-09', 'time': '21:00'},
+            'get_opening_status': {'date': '2027-01-09', 'weekday': 'sábado', 'open': True},
+        }
+        self.calls: list[tuple[str, dict]] = []
+        self.down = False
+
+    def __call__(self, name: str, arguments: dict) -> dict:
+        self.calls.append((name, arguments))
+        if self.down:
+            raise MCPUnavailableError('fake: MCP down')
+        return self.responses[name]
+
+
+@pytest.fixture(autouse=True)
+def fake_mcp(monkeypatch):
+    """Every test gets a fake MCP server behind the graph tools"""
+    mcp = FakeMCP()
+    monkeypatch.setattr(tools, 'call_tool', mcp)
+    return mcp
 
 
 @pytest.fixture

@@ -95,7 +95,7 @@ def test_rag_context_reaches_the_answer_prompt(gs, fake_llms, fake_search):
 
 def test_tool_result_reaches_the_answer_prompt_and_not_the_conversation(gs, fake_llms):
     _, answer = fake_llms(
-        [tool_call('get_reservation_info_by_id', {'reservation_id': 1234}), AIMessage('borrador tras la tool')],
+        [tool_call('get_reservation', {'code': '1234'}), AIMessage('borrador tras la tool')],
         [AIMessage('Tu reserva...')],
     )
     thread = new_thread()
@@ -112,7 +112,7 @@ def test_tool_result_reaches_the_answer_prompt_and_not_the_conversation(gs, fake
 
 def test_tool_flow_keeps_one_final_reply_in_memory(gs, fake_llms):
     fake_llms(
-        [tool_call('get_reservation_info_by_id', {'reservation_id': 1234}), AIMessage('borrador tras la tool')],
+        [tool_call('get_reservation', {'code': '1234'}), AIMessage('borrador tras la tool')],
         [AIMessage('Tu reserva...')],
     )
     thread = new_thread()
@@ -125,7 +125,7 @@ def test_tool_flow_keeps_one_final_reply_in_memory(gs, fake_llms):
 
 def test_tool_data_is_not_reused_in_the_next_turn(gs, fake_llms):
     _, answer = fake_llms(
-        [tool_call('get_reservation_info_by_id', {'reservation_id': 1234}), AIMessage('borrador 1'), AIMessage('borrador 2')],
+        [tool_call('get_reservation', {'code': '1234'}), AIMessage('borrador 1'), AIMessage('borrador 2')],
         [AIMessage('Tu reserva...'), AIMessage('¡De nada!')],
     )
     thread = new_thread()

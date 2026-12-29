@@ -1,32 +1,55 @@
 """
-Serve tools and resources of the MCP
+MCP server of the Restaurante Olivo: serves the tools the agent uses for live data
+(reservations and opening status). Static knowledge (menu, allergens...) lives in the RAG.
 """
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from mcp.server import MCPServer
 
-mcp = MCPServer()
+from mcp_server.application import use_cases
+
+TIMEZONE = ZoneInfo('Europe/Madrid')
+
+mcp = MCPServer('restaurante-olivo')
+
+
+# Invalid input comes back as {'error': ...} instead of an exception: the MCP SDK hides exception
+# messages ("Error executing tool"), and the agent needs the reason to explain it to the user.
 
 
 @mcp.tool()
-def my_mcp_tool_1():
+def get_reservation(code: str) -> dict:
+    """Looks up a reservation by its 4-digit code. Returns found=False if the code does not exist."""
+    try:
+        return use_cases.get_reservation(code)
+    except ValueError as error:
+        return {'error': str(error)}
+
+
+@mcp.tool()
+def get_opening_status(day: str | None = None) -> dict:
+    """Opening status of the restaurant for a date (YYYY-MM-DD, Madrid time; today if omitted):
+    services with their hours, closing reason if closed, and, for today, whether it is open right now."""
+    now = datetime.now(TIMEZONE)
+    try:
+        target = date.fromisoformat(day) if day else now.date()
+    except ValueError:
+        return {'error': 'La fecha debe tener el formato AAAA-MM-DD, por ejemplo 2027-01-09.'}
+
+    return use_cases.get_opening_status(target, now)
+
+
+@mcp.resource('restaurant://info')
+def restaurant_info() -> dict:
+    """Basic contact data of the restaurant"""
     return {
-        'my_mcp_tool_param': 'my_mcp_tool_value',
+        'name': 'Restaurante Olivo',
+        'address': 'Calle del Mar 24, Valencia',
+        'phone': '961 234 567',
+        'phone_hours': 'martes a domingo, 11:00-23:30',
     }
-
-
-@mcp.tool()
-def my_mcp_tool_2():
-    pass
-
-
-@mcp.resource('restaurant://first')
-def my_mcp_resource_1():
-    pass
-
-
-@mcp.resource('restaurant://second')
-def my_mcp_resource_2():
-    pass
 
 
 if __name__ == '__main__':

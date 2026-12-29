@@ -88,7 +88,7 @@ def test_previous_turn_fragments_are_not_reused(gs, fake_llms, fake_search):
 
 
 def test_tool_results_and_fragments_reach_the_answer_together(gs, fake_llms, fake_search):
-    tool_call = AIMessage(content='', tool_calls=[{'name': 'get_reservation_info_by_id', 'args': {'reservation_id': 1234}, 'id': 'c1'}])
+    tool_call = AIMessage(content='', tool_calls=[{'name': 'get_reservation', 'args': {'code': '1234'}, 'id': 'c1'}])
     _, answer = fake_llms([tool_call, AIMessage('borrador')], [AIMessage('r')])
     fake_search.results = [chunk('Cancelación gratuita hasta 24 horas antes', 'reservas.txt')]
 

@@ -3,7 +3,9 @@ Service that define nodes, router, tools, RAG and LLM answer orchestrator
 """
 
 import os
+from datetime import datetime
 from typing import Annotated, TypedDict
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from langchain_core.messages import (
@@ -14,12 +16,12 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 
+from app.application.tools import all_tools
 from app.domain.entities import ReceivedMessage
 from app.infrastructure.connection import get_checkpointer
 from app.infrastructure.vector_store import search_chunks
@@ -41,7 +43,19 @@ OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 RAG_TOP_K = int(os.getenv('RAG_TOP_K', '8'))
 RAG_MAX_DISTANCE = float(os.getenv('RAG_MAX_DISTANCE', '0.75'))
 
+TIMEZONE = ZoneInfo('Europe/Madrid')
+WEEKDAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
+
 checkpointer = get_checkpointer()
+
+# The router LLM only decides whether a tool is needed; its text reply is a draft that answer_node replaces.
+# It gets today's date so it can turn "mañana" or "el sábado" into the YYYY-MM-DD the tools expect.
+ROUTER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Hoy es {weekday} {date} y son las {time} (hora de Madrid).
+
+Decide si necesitas una tool:
+- get_reservation: el usuario pregunta por una reserva concreta y da su código de 4 cifras.
+- get_opening_status: el usuario pregunta si abrimos un día concreto (hoy, mañana, el sábado, una fecha) o si estamos abiertos ahora. Pasa la fecha como AAAA-MM-DD.
+Para cualquier otra pregunta no uses tools: otro paso buscará la información en los documentos del restaurante."""
 
 ANSWER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Respondes en español, de forma breve y amable.
 
@@ -65,9 +79,17 @@ class State(TypedDict):
 # Nodes
 
 
+def router_system_prompt() -> SystemMessage:
+    now = datetime.now(TIMEZONE)
+    return SystemMessage(ROUTER_SYSTEM_PROMPT.format(
+        weekday=WEEKDAYS[now.weekday()], date=now.date().isoformat(), time=now.strftime('%H:%M'),
+    ))
+
+
 def router_node(state: State) -> State:
-    """The graph gateway that routes the graph's nodes"""
-    response: BaseMessage = llm.invoke(state['messages'])
+    """The graph gateway: the LLM decides whether a tool is needed (tools_condition reads its tool_calls)"""
+    # The system prompt is not saved in memory: it is rebuilt each turn with the current date
+    response: BaseMessage = llm.invoke([router_system_prompt(), *state['messages']])
 
     return {'messages': [response]}
 
@@ -110,26 +132,9 @@ def extract(state: State) -> str:
     return state['messages'][-1].content
 
 
-# Tools
-
-
-@tool
-def get_reservation_info_by_id(reservation_id: int) -> None:
-    """Gets reservation info by calling an MCP with the reservation ID. This tool receives an ID as argument and returns the reservation info as a dict"""
-    return
-
-
-# TODO: This could be replaced by a tool that calls the MCP to get the whole talk by the thread_id
-@tool
-def get_all_presidents_name_by_country(country_iso: str) -> None:
-    """Ask for a list of presidents by country_iso. Not implemented yet."""
-    return
-
-
 # Build graph
 
 llm = ChatOpenAI(model=FAST_GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)
-all_tools = [get_reservation_info_by_id, get_all_presidents_name_by_country]
 llm = llm.bind_tools(all_tools)
 # Answer model: no tools, only writes. Uses the stronger model because it is the reply the user reads.
 answer_llm = ChatOpenAI(model=GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)

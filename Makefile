@@ -30,6 +30,10 @@ rebuild: remove start
 exec:
 	$(DOCKER_EXEC) app $(C)
 
+.PHONY: validate
+validate:
+	ruff check .
+
 .PHONY: test
 test:
-	$(DOCKER) run --rm --no-deps -v ./tests:/code/tests:ro -v ./pytest.ini:/code/pytest.ini:ro -v ./.docker/app/requirements-dev.txt:/code/requirements-dev.txt:ro app sh -c "pip install -q -r requirements-dev.txt && python -m pytest -p no:cacheprovider"
+	$(DOCKER) run --rm --no-deps -v ./tests:/code/tests:ro -v ./mcp_server:/code/mcp_server:ro -v ./pytest.ini:/code/pytest.ini:ro -v ./.docker/app/requirements-dev.txt:/code/requirements-dev.txt:ro app sh -c "pip install -q -r requirements-dev.txt && python -m pytest -p no:cacheprovider"

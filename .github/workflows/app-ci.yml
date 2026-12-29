@@ -6,6 +6,7 @@ on:
     paths:
       - 'app/**'
       - 'tests/**'
+      - 'mcp_server/**'
       - 'pytest.ini'
       - '.docker/app/requirements*.txt'
       - '.github/workflows/app-ci.yml'
