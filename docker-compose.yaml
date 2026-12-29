@@ -40,6 +40,6 @@ services:
     env_file:
       - .env
     ports:
-      - "8001:8000"
+      - "8081:8000"
     volumes:
       - ./mcp_server:/code/mcp_server
