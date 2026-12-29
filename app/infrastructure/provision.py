@@ -9,39 +9,45 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 from pgvector.psycopg import register_vector
-from sentence_transformers import SentenceTransformer
 
 from app.domain.entities import Chunk, Document
 
 load_dotenv()
 
 
-DATA_DIR = Path(os.environ['DATA_DIR'])
-DATABASE_URL = os.environ['DATABASE_URL']
-EMB_MODEL_ID = os.environ['EMB_MODEL_ID']
-CHUNK_SIZE = int(os.environ['CHUNK_SIZE'])
-CHUNK_OVERLAP = int(os.environ['CHUNK_OVERLAP'])
-EMB_MODEL_DIMENSIONS = int(os.environ['EMB_MODEL_DIMENSIONS'])
+def split_into_chunks(content: str, size: int, overlap: int, prefix: str = '') -> list[str]:
+    """Cuts `content` into pieces of `size` characters; each one repeats the last `overlap`
+    characters of the previous one. `prefix` goes in front of every piece."""
+    if size <= 0 or not 0 <= overlap < size:
+        raise ValueError(f'Need size > 0 and 0 <= overlap < size (got size={size}, overlap={overlap})')
+
+    chunks = []
+    for i in range(0, len(content), size - overlap):
+        chunks.append(prefix + content[i:i + size])
+
+        # This piece already reaches the end: another one would only repeat its tail
+        if i + size >= len(content):
+            break
+
+    return chunks
 
 
-def load_document_chunk_pairs() -> list[tuple[Document, list[str]]]:
+def load_document_chunk_pairs(data_dir: Path, size: int, overlap: int) -> list[tuple[Document, list[str]]]:
     pairs: list[tuple[Document, list[str]]] = []
 
-    for path in sorted(DATA_DIR.glob('*.txt')):
+    for path in sorted(data_dir.glob('*.txt')):
         topic = path.stem.strip()
         content = path.read_text(encoding='utf-8')
+        if not content.strip():
+            print(f'Skipped {path.name}: it is empty')
+            continue
+
         # Topic in front of every chunk: a chunk cut mid-text still says what it is about,
         # which helps both the embedding search and the LLM reading the context.
         prefix = f'Tema: {topic.replace("_", " ")}\n'
+        chunk_contents = split_into_chunks(content, size, overlap, prefix)
 
-        chunk_contents = []
-        for i in range(0, len(content), CHUNK_SIZE - CHUNK_OVERLAP):
-            chunk_contents.append(prefix + content[i:i + CHUNK_SIZE])
-
-            if i + CHUNK_SIZE >= len(content):
-                break
-
-        directory = str(path.relative_to(DATA_DIR))
+        directory = str(path.relative_to(data_dir))
         document = Document(topic, directory, content)
 
         pairs.append((document, chunk_contents))
@@ -50,12 +56,19 @@ def load_document_chunk_pairs() -> list[tuple[Document, list[str]]]:
 
 
 def main() -> None:
-    encoder = SentenceTransformer(EMB_MODEL_ID)
-    pairs = load_document_chunk_pairs()
+    # Read here, not at import: importing this module (tests) needs no env vars and no model
+    from sentence_transformers import SentenceTransformer
+
+    data_dir = Path(os.environ['DATA_DIR'])
+    database_url = os.environ['DATABASE_URL']
+    emb_model_dimensions = int(os.environ['EMB_MODEL_DIMENSIONS'])
+
+    encoder = SentenceTransformer(os.environ['EMB_MODEL_ID'])
+    pairs = load_document_chunk_pairs(data_dir, int(os.environ['CHUNK_SIZE']), int(os.environ['CHUNK_OVERLAP']))
     document_count = 0
     chunk_count = 0
 
-    with psycopg.connect(DATABASE_URL) as conn:
+    with psycopg.connect(database_url) as conn:
         conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
         register_vector(conn)
 
@@ -74,7 +87,7 @@ def main() -> None:
             chunks (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 content TEXT NOT NULL,
-                embedding VECTOR({EMB_MODEL_DIMENSIONS}) NOT NULL,
+                embedding VECTOR({emb_model_dimensions}) NOT NULL,
                 document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE
             )
             """)

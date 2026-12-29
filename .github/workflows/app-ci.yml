@@ -3,17 +3,31 @@ name: CI ￫ app
 on:
   push:
     branches: [master]
-    paths:
+    paths: &watched_paths
       - 'app/**'
       - 'tests/**'
       - 'mcp_server/**'
+      - '.docker/provision/data/**'  # tests check the real documents are chunked correctly
       - 'pytest.ini'
       - '.docker/app/requirements*.txt'
       - '.github/workflows/app-ci.yml'
+  pull_request:
+    branches: [master]
+    paths: *watched_paths
+  workflow_dispatch:  # "Run workflow" button in the Actions tab
+
+# A new push to the same branch cancels the run still in progress
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
