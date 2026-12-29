@@ -3,11 +3,11 @@ Utils for connection to ddbb
 """
 
 import os
+
+from dotenv import load_dotenv
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import Connection
 from psycopg.rows import dict_row
-from langgraph.checkpoint.postgres import PostgresSaver
-from dotenv import load_dotenv
-
 
 load_dotenv()
 

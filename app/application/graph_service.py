@@ -3,7 +3,7 @@ Service that define nodes, router, tools, RAG and LLM answer orchestrator
 """
 
 import os
-from typing import TypedDict, Annotated
+from typing import Annotated, TypedDict
 
 from dotenv import load_dotenv
 from langchain_core.messages import BaseMessage
@@ -12,8 +12,9 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
-from app.infrastructure.connection import get_checkpointer
+
 from app.domain.entities import ReceivedMessage
+from app.infrastructure.connection import get_checkpointer
 
 # configs
 
