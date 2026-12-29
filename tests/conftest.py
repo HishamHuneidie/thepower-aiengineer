@@ -3,6 +3,7 @@ Shared test setup: the graph runs without network and without Supabase.
 
 - Memory: an in-RAM checkpointer replaces PostgresSaver.
 - LLMs: each test swaps the router and answer models for scripted fakes.
+- RAG: the PGVector search is always replaced by a fake (no embeddings model, no DB).
 """
 
 import os
@@ -40,6 +41,26 @@ class FakeLLM:
 
     def as_runnable(self):
         return RunnableLambda(self)
+
+
+class FakeSearch:
+    """Stands in for vector_store.search_chunks: returns `results` and records every call."""
+
+    def __init__(self):
+        self.results: list[dict] = []
+        self.calls: list[dict] = []
+
+    def __call__(self, question: str, limit: int, max_distance: float) -> list[dict]:
+        self.calls.append({'question': question, 'limit': limit, 'max_distance': max_distance})
+        return self.results
+
+
+@pytest.fixture(autouse=True)
+def fake_search(monkeypatch):
+    """Every test gets a fake RAG search with no results; set `fake_search.results` to return chunks."""
+    search = FakeSearch()
+    monkeypatch.setattr(graph_service, 'search_chunks', search)
+    return search
 
 
 @pytest.fixture

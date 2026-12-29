@@ -22,6 +22,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.domain.entities import ReceivedMessage
 from app.infrastructure.connection import get_checkpointer
+from app.infrastructure.vector_store import search_chunks
 
 # configs
 
@@ -32,6 +33,13 @@ FAST_GEN_MODEL_ID = os.getenv('FAST_GEN_MODEL_ID')
 GEN_MODEL_ID = os.getenv('GEN_MODEL_ID')
 OPENROUTER_BASE_URL = os.getenv('OPENROUTER_BASE_URL')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
+# RAG: how many chunks at most, and how far (cosine distance, 0 = identical) a chunk can be to count.
+# Measured on the real data:
+# - 0.75: restaurant questions land at 0.30-0.62 for the best chunk (useful secondary chunks up to ~0.74);
+#   off-topic ones ("¿quién ganó el mundial?") at 0.75-0.87.
+# - 8: chunks are short (300 chars), and the one holding the answer often ranks 6th-7th.
+RAG_TOP_K = int(os.getenv('RAG_TOP_K', '8'))
+RAG_MAX_DISTANCE = float(os.getenv('RAG_MAX_DISTANCE', '0.75'))
 
 checkpointer = get_checkpointer()
 
@@ -39,8 +47,11 @@ ANSWER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Respondes en 
 
 Reglas:
 - Para datos del restaurante (horarios, carta, precios, alérgenos, reservas, grupos, ubicación) usa SOLO los DATOS que vienen abajo.
+- Los DATOS pueden traer fragmentos que no tienen que ver con la pregunta: ignóralos.
 - Si los DATOS no contienen la respuesta, di que no lo sabes y sugiere llamar al 961 234 567. No inventes nada.
+- Los fragmentos de documentos empiezan con [Fuente: archivo]. Si usas alguno, termina con una línea "Fuente: archivo" (los archivos usados, separados por comas).
 - Para saludos, agradecimientos o charla, responde con naturalidad sin necesitar DATOS.
+- Si te preguntan algo que no tiene que ver con el restaurante (deportes, cultura general...), di amablemente que solo puedes ayudar con temas del Restaurante Olivo.
 
 DATOS:
 {data}"""
@@ -62,7 +73,12 @@ def router_node(state: State) -> State:
 
 
 def rag_node(state: State) -> State:
-    pass
+    """Finds the document fragments closest to the user's last question"""
+    question = next(m.content for m in reversed(state['messages']) if isinstance(m, HumanMessage))
+    chunks = search_chunks(question, limit=RAG_TOP_K, max_distance=RAG_MAX_DISTANCE)
+
+    # Always returns `context`, even empty: otherwise the previous turn's context would stay in memory
+    return {'context': [f"[Fuente: {chunk['path']}]\n{chunk['content']}" for chunk in chunks]}
 
 
 def answer_node(state: State) -> State:

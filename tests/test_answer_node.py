@@ -84,11 +84,11 @@ def test_without_data_the_prompt_says_none(gs, fake_llms):
     assert 'DATOS:\n(ninguno)' in system_prompt(answer.calls[0])
 
 
-def test_rag_context_reaches_the_answer_prompt(gs, fake_llms):
+def test_rag_context_reaches_the_answer_prompt(gs, fake_llms, fake_search):
     _, answer = fake_llms([AIMessage('borrador')], [AIMessage('Abrimos a las 13:00.')])
-    config = {'configurable': {'thread_id': new_thread()}}
+    fake_search.results = [{'content': 'Comidas de martes a domingo de 13:00 a 16:00', 'path': 'horarios.txt', 'distance': 0.3}]
 
-    gs.graph.invoke({'messages': ['¿A qué hora abrís?'], 'context': ['Comidas de martes a domingo de 13:00 a 16:00']}, config=config)
+    gs.ask(ReceivedMessage(thread_id=new_thread(), message='¿A qué hora abrís?'))
 
     assert 'Comidas de martes a domingo de 13:00 a 16:00' in system_prompt(answer.calls[0])
 
