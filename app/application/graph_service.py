@@ -6,7 +6,14 @@ import os
 from typing import Annotated, TypedDict
 
 from dotenv import load_dotenv
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
@@ -22,15 +29,26 @@ from app.infrastructure.connection import get_checkpointer
 load_dotenv()
 
 FAST_GEN_MODEL_ID = os.getenv('FAST_GEN_MODEL_ID')
+GEN_MODEL_ID = os.getenv('GEN_MODEL_ID')
 OPENROUTER_BASE_URL = os.getenv('OPENROUTER_BASE_URL')
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 
 checkpointer = get_checkpointer()
 
+ANSWER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Respondes en español, de forma breve y amable.
+
+Reglas:
+- Para datos del restaurante (horarios, carta, precios, alérgenos, reservas, grupos, ubicación) usa SOLO los DATOS que vienen abajo.
+- Si los DATOS no contienen la respuesta, di que no lo sabes y sugiere llamar al 961 234 567. No inventes nada.
+- Para saludos, agradecimientos o charla, responde con naturalidad sin necesitar DATOS.
+
+DATOS:
+{data}"""
+
 
 class State(TypedDict):
-    thread_id: int
     messages: Annotated[list[BaseMessage], add_messages]
+    context: list[str]  # Fragments found by the rag node in this turn
 
 
 # Nodes
@@ -48,7 +66,28 @@ def rag_node(state: State) -> State:
 
 
 def answer_node(state: State) -> State:
-    pass
+    """Writes the final reply using only this turn's data: tool results and RAG context"""
+    messages = state['messages']
+
+    # Router reached here without asking for a tool, so its last message is a draft reply.
+    # It is replaced by the final answer so the memory keeps one reply per question.
+    draft = messages[-1]
+    removals = [RemoveMessage(id=draft.id)] if isinstance(draft, AIMessage) and not draft.tool_calls else []
+    history = messages[:-1] if removals else messages
+
+    # Data of this turn = tool results after the last user question + RAG context
+    last_question = max(i for i, m in enumerate(history) if isinstance(m, HumanMessage))
+    tool_results = [m.content for m in history[last_question:] if isinstance(m, ToolMessage)]
+    data = tool_results + (state.get('context') or [])
+
+    # Plain conversation (user questions and final replies): tool-call messages stay out,
+    # their results already travel inside the system prompt as DATOS.
+    conversation = [m for m in history if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and not m.tool_calls)]
+
+    system = SystemMessage(ANSWER_SYSTEM_PROMPT.format(data='\n---\n'.join(data) or '(ninguno)'))
+    response = answer_llm.invoke([system, *conversation])
+
+    return {'messages': [*removals, response]}
 
 
 def extract(state: State) -> str:
@@ -76,6 +115,8 @@ def get_all_presidents_name_by_country(country_iso: str) -> None:
 llm = ChatOpenAI(model=FAST_GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)
 all_tools = [get_reservation_info_by_id, get_all_presidents_name_by_country]
 llm = llm.bind_tools(all_tools)
+# Answer model: no tools, only writes. Uses the stronger model because it is the reply the user reads.
+answer_llm = ChatOpenAI(model=GEN_MODEL_ID, temperature=0, base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY)
 
 builder = StateGraph(State)
 

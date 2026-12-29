@@ -1,0 +1,61 @@
+"""
+Shared test setup: the graph runs without network and without Supabase.
+
+- Memory: an in-RAM checkpointer replaces PostgresSaver.
+- LLMs: each test swaps the router and answer models for scripted fakes.
+"""
+
+import os
+
+import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+from langgraph.checkpoint.memory import InMemorySaver
+
+# Must happen before graph_service is imported: it builds the LLM clients and the checkpointer on import.
+os.environ.setdefault('OPENROUTER_API_KEY', 'test-key')
+os.environ.setdefault('OPENROUTER_BASE_URL', 'http://localhost')
+os.environ.setdefault('FAST_GEN_MODEL_ID', 'fake-fast')
+os.environ.setdefault('GEN_MODEL_ID', 'fake-gen')
+
+from app.infrastructure import connection
+
+connection.get_checkpointer = lambda: InMemorySaver()
+
+from app.application import graph_service
+
+
+class FakeLLM:
+    """Returns scripted replies in order and records the messages it received on each call."""
+
+    def __init__(self, replies: list[AIMessage]):
+        self.replies = list(replies)
+        self.calls: list[list] = []
+
+    def __call__(self, messages):
+        self.calls.append(list(messages))
+        reply = self.replies.pop(0)
+        # A fresh copy each time: the graph assigns ids to messages and must not share objects.
+        return reply.model_copy()
+
+    def as_runnable(self):
+        return RunnableLambda(self)
+
+
+@pytest.fixture
+def gs():
+    """The graph_service module, already wired to the in-RAM memory."""
+    return graph_service
+
+
+@pytest.fixture
+def fake_llms(monkeypatch, gs):
+    """Installs fake router and answer LLMs. Usage: router, answer = fake_llms([...], [...])"""
+
+    def install(router_replies: list[AIMessage], answer_replies: list[AIMessage]):
+        router, answer = FakeLLM(router_replies), FakeLLM(answer_replies)
+        monkeypatch.setattr(gs, 'llm', router.as_runnable())
+        monkeypatch.setattr(gs, 'answer_llm', answer.as_runnable())
+        return router, answer
+
+    return install

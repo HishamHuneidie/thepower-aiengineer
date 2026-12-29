@@ -29,3 +29,7 @@ rebuild: remove start
 .PHONY: exec
 exec:
 	$(DOCKER_EXEC) app $(C)
+
+.PHONY: test
+test:
+	$(DOCKER) run --rm --no-deps -v ./tests:/code/tests:ro -v ./pytest.ini:/code/pytest.ini:ro -v ./.docker/app/requirements-dev.txt:/code/requirements-dev.txt:ro app sh -c "pip install -q -r requirements-dev.txt && python -m pytest -p no:cacheprovider"
