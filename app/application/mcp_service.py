@@ -9,6 +9,8 @@ import os
 from dotenv import load_dotenv
 from mcp import Client
 
+from app.infrastructure.observability import traced
+
 load_dotenv()
 
 MCP_URL = os.getenv('MCP_URL')
@@ -29,6 +31,7 @@ async def _call_tool(name: str, arguments: dict) -> dict:
     return json.loads(result.content[0].text)
 
 
+@traced('mcp-call')
 def call_tool(name: str, arguments: dict) -> dict:
     """Sync wrapper: the graph runs sync, the MCP client is async.
     Any connection problem or time-out becomes MCPUnavailableError."""

@@ -24,6 +24,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from app.application.tools import all_tools
 from app.domain.entities import ReceivedMessage
 from app.infrastructure.connection import get_checkpointer
+from app.infrastructure.observability import chat_trace
 from app.infrastructure.vector_store import search_chunks
 
 # configs
@@ -179,9 +180,12 @@ graph = builder.compile(checkpointer=checkpointer)
 
 
 def ask(message: ReceivedMessage) -> str:
-    """This is the graph's gateway"""
+    """This is the graph's gateway. Each call is one LangFuse trace (when tracing is on)."""
 
-    config = {'configurable': {'thread_id': message.thread_id}}
-    response: State = graph.invoke({'messages': [message.message]}, config=config)
+    with chat_trace(message.thread_id, message.message) as trace:
+        config = {'configurable': {'thread_id': message.thread_id}, 'callbacks': trace.callbacks}
+        response: State = graph.invoke({'messages': [message.message]}, config=config)
+        reply = extract(response)
+        trace.finish(reply)
 
-    return extract(response)
+    return reply

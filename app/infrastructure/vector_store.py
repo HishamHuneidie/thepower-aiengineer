@@ -8,6 +8,7 @@ from functools import cache
 from dotenv import load_dotenv
 
 from app.infrastructure.connection import get_pool
+from app.infrastructure.observability import traced
 
 load_dotenv()
 
@@ -23,6 +24,7 @@ def get_encoder():
     return SentenceTransformer(EMB_MODEL_ID)
 
 
+@traced('rag-search', as_type='retriever')
 def search_chunks(question: str, limit: int, max_distance: float) -> list[dict]:
     """Returns up to `limit` chunks with cosine distance <= `max_distance`, closest first.
     Each item: {'content', 'path', 'distance'}"""

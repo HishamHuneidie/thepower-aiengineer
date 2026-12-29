@@ -19,6 +19,8 @@ os.environ.setdefault('OPENROUTER_API_KEY', 'test-key')
 os.environ.setdefault('OPENROUTER_BASE_URL', 'http://localhost')
 os.environ.setdefault('FAST_GEN_MODEL_ID', 'fake-fast')
 os.environ.setdefault('GEN_MODEL_ID', 'fake-gen')
+# Tests never send traces, even if .env has LangFuse keys (test_observability.py turns it on with an in-memory exporter)
+os.environ['LANGFUSE_TRACING_ENABLED'] = 'false'
 
 from app.infrastructure import connection
 
