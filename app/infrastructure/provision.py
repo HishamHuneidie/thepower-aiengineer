@@ -30,10 +30,13 @@ def load_document_chunk_pairs() -> list[tuple[Document, list[str]]]:
     for path in sorted(DATA_DIR.glob('*.txt')):
         topic = path.stem.strip()
         content = path.read_text(encoding='utf-8')
+        # Topic in front of every chunk: a chunk cut mid-text still says what it is about,
+        # which helps both the embedding search and the LLM reading the context.
+        prefix = f'Tema: {topic.replace("_", " ")}\n'
 
         chunk_contents = []
         for i in range(0, len(content), CHUNK_SIZE - CHUNK_OVERLAP):
-            chunk_contents.append(content[i:i + CHUNK_SIZE])
+            chunk_contents.append(prefix + content[i:i + CHUNK_SIZE])
 
             if i + CHUNK_SIZE >= len(content):
                 break
