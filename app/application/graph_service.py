@@ -2,6 +2,7 @@
 Service that define nodes, router, tools, RAG and LLM answer orchestrator
 """
 
+import json
 import os
 from datetime import datetime
 from typing import Annotated, TypedDict
@@ -47,6 +48,10 @@ RAG_MAX_DISTANCE = float(os.getenv('RAG_MAX_DISTANCE', '0.75'))
 LLM_TIMEOUT = float(os.getenv('LLM_TIMEOUT', '30'))
 LLM_MAX_RETRIES = int(os.getenv('LLM_MAX_RETRIES', '1'))
 
+# Tool results of earlier questions the answer node still sees: a reservation looked up before
+# answers "¿y para cuántas personas era?" without asking the MCP again
+PREVIOUS_TOOL_RESULTS = 5
+
 EMPTY_REPLY = 'Perdona, no he podido generar una respuesta. ¿Puedes repetir la pregunta?'
 
 TIMEZONE = ZoneInfo('Europe/Madrid')
@@ -59,16 +64,21 @@ checkpointer = get_checkpointer()
 ROUTER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Hoy es {weekday} {date} y son las {time} (hora de Madrid).
 
 Decide si necesitas una tool:
-- get_reservation: el usuario pregunta por una reserva concreta y da su código de 4 cifras.
+- get_reservation: el usuario pregunta por su reserva y su código de 4 cifras está en este mensaje o antes en la conversación. Sin código no la uses: otro paso se lo pedirá.
 - get_opening_status: el usuario pregunta si abrimos un día concreto (hoy, mañana, el sábado, una fecha) o si estamos abiertos ahora. Pasa la fecha como AAAA-MM-DD.
+- Si una consulta anterior de la conversación dio error, vuelve a llamar a la tool.
 Para cualquier otra pregunta no uses tools: otro paso buscará la información en los documentos del restaurante."""
 
-ANSWER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Respondes en español, de forma breve y amable.
+ANSWER_SYSTEM_PROMPT = """Eres el asistente del Restaurante Olivo. Hoy es {weekday} {date} y son las {time} (hora de Madrid).
+Respondes en español, de forma breve y amable,
+en texto plano: sin Markdown (nada de **negritas**, # títulos ni tablas), porque el chat lo muestra tal cual.
 
 Reglas:
 - Para datos del restaurante (horarios, carta, precios, alérgenos, reservas, grupos, ubicación) usa SOLO los DATOS que vienen abajo.
 - Los DATOS pueden traer fragmentos que no tienen que ver con la pregunta: ignóralos.
 - Si los DATOS no contienen la respuesta, di que no lo sabes y sugiere llamar al 961 234 567. No inventes nada.
+- Las consultas al sistema de reservas y horarios vienen como [Consulta de esta pregunta: ...] o [Consulta anterior: ...]. Las anteriores valen para datos que no cambian, como una reserva; para saber si estamos abiertos ahora usa solo una consulta de esta pregunta.
+- Si preguntan por su reserva y en los DATOS no hay ninguna consulta de reserva, pídeles su código de reserva de 4 cifras (no les mandes llamar por eso).
 - Los fragmentos de documentos empiezan con [Fuente: archivo]. Si usas alguno, termina con una línea "Fuente: archivo" (los archivos usados, separados por comas).
 - Para saludos, agradecimientos o charla, responde con naturalidad sin necesitar DATOS.
 - Si te preguntan algo que no tiene que ver con el restaurante (deportes, cultura general...), di amablemente que solo puedes ayudar con temas del Restaurante Olivo.
@@ -85,11 +95,14 @@ class State(TypedDict):
 # Nodes
 
 
-def router_system_prompt() -> SystemMessage:
+def today() -> dict:
+    """Today's date for the prompts: both LLMs need it ("el sábado que viene" is a different day each week)"""
     now = datetime.now(TIMEZONE)
-    return SystemMessage(ROUTER_SYSTEM_PROMPT.format(
-        weekday=WEEKDAYS[now.weekday()], date=now.date().isoformat(), time=now.strftime('%H:%M'),
-    ))
+    return {'weekday': WEEKDAYS[now.weekday()], 'date': now.date().isoformat(), 'time': now.strftime('%H:%M')}
+
+
+def router_system_prompt() -> SystemMessage:
+    return SystemMessage(ROUTER_SYSTEM_PROMPT.format(**today()))
 
 
 def router_node(state: State) -> State:
@@ -109,8 +122,26 @@ def rag_node(state: State) -> State:
     return {'context': [f"[Fuente: {chunk['path']}]\n{chunk['content']}" for chunk in chunks]}
 
 
+def failed(message: ToolMessage) -> bool:
+    """A tool result that is an error, like {"error": "El sistema de reservas... no responde"}"""
+    try:
+        result = json.loads(message.content)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(result, dict) and 'error' in result
+
+
+def tool_data(history: list[BaseMessage], last_question: int) -> list[str]:
+    """Tool results for DATOS: all of this question, plus the last good ones of earlier questions"""
+    current = [m for m in history[last_question:] if isinstance(m, ToolMessage)]
+    earlier = [m for m in history[:last_question] if isinstance(m, ToolMessage) and not failed(m)]
+
+    return ([f'[Consulta anterior: {m.name}]\n{m.content}' for m in earlier[-PREVIOUS_TOOL_RESULTS:]]
+            + [f'[Consulta de esta pregunta: {m.name}]\n{m.content}' for m in current])
+
+
 def answer_node(state: State) -> State:
-    """Writes the final reply using only this turn's data: tool results and RAG context"""
+    """Writes the final reply from the DATOS: tool results and this turn's RAG context"""
     messages = state['messages']
 
     # Router reached here without asking for a tool, so its last message is a draft reply.
@@ -119,16 +150,15 @@ def answer_node(state: State) -> State:
     removals = [RemoveMessage(id=draft.id)] if isinstance(draft, AIMessage) and not draft.tool_calls else []
     history = messages[:-1] if removals else messages
 
-    # Data of this turn = tool results after the last user question + RAG context
+    # DATOS = tool results (this question's and earlier good ones) + this turn's RAG context
     last_question = max(i for i, m in enumerate(history) if isinstance(m, HumanMessage))
-    tool_results = [m.content for m in history[last_question:] if isinstance(m, ToolMessage)]
-    data = tool_results + (state.get('context') or [])
+    data = tool_data(history, last_question) + (state.get('context') or [])
 
     # Plain conversation (user questions and final replies): tool-call messages stay out,
     # their results already travel inside the system prompt as DATOS.
     conversation = [m for m in history if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and not m.tool_calls)]
 
-    system = SystemMessage(ANSWER_SYSTEM_PROMPT.format(data='\n---\n'.join(data) or '(ninguno)'))
+    system = SystemMessage(ANSWER_SYSTEM_PROMPT.format(**today(), data='\n---\n'.join(data) or '(ninguno)'))
     response = answer_llm.invoke([system, *conversation])
 
     return {'messages': [*removals, response]}

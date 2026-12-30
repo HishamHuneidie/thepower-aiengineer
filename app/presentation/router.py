@@ -1,10 +1,26 @@
+from pathlib import Path
+
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.application.use_cases import reply_use_case
-from app.domain.entities import ChatReply, ReceivedMessage
+from app.domain.entities import MESSAGE_MAX_LENGTH, ChatReply, ReceivedMessage
 
 router = APIRouter()
+
+CHAT_PAGE = Path(__file__).parent / 'static' / 'index.html'
+
+
+def chat_page() -> str:
+    """The chat page, read on every visit (editing it needs no restart).
+    Its max length comes from the same constant the API validates with."""
+    return CHAT_PAGE.read_text(encoding='utf-8').replace('{{MESSAGE_MAX_LENGTH}}', str(MESSAGE_MAX_LENGTH))
+
+
+# The demo's web chat: one HTML page with no build step, which only calls POST /chat
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+def home() -> HTMLResponse:
+    return HTMLResponse(chat_page())
 
 
 @router.get("/health")

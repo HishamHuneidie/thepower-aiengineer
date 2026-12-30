@@ -23,6 +23,11 @@ def system_prompt(call: list) -> str:
     return call[0].content
 
 
+def data_section(call: list) -> str:
+    """Only the DATOS part of the answer prompt (the rules above it also mention the labels)."""
+    return system_prompt(call).split('DATOS:\n', 1)[1]
+
+
 def tool_call(name: str, args: dict) -> AIMessage:
     return AIMessage(content='', tool_calls=[{'name': name, 'args': args, 'id': f'call-{uuid.uuid4().hex[:6]}'}])
 
@@ -123,14 +128,81 @@ def test_tool_flow_keeps_one_final_reply_in_memory(gs, fake_llms):
     assert [m.content for m in final_replies] == ['Tu reserva...']
 
 
-def test_tool_data_is_not_reused_in_the_next_turn(gs, fake_llms):
+def test_tool_result_of_this_question_is_labelled_as_such(gs, fake_llms):
+    _, answer = fake_llms([tool_call('get_reservation', {'code': '1234'}), AIMessage('b')], [AIMessage('r')])
+
+    gs.ask(ReceivedMessage(thread_id=new_thread(), message='¿Qué tiene mi reserva 1234?'))
+
+    assert '[Consulta de esta pregunta: get_reservation]' in data_section(answer.calls[0])
+    assert '[Consulta anterior' not in data_section(answer.calls[0])
+
+
+def test_tool_data_of_an_earlier_question_reaches_the_next_answer(gs, fake_llms):
+    # "¿A qué hora es mi reserva 1234?" and then "¿Y para cuántas personas es?": the router does not call
+    # the tool again (it sees the result in the history), so the answer needs the earlier result.
     _, answer = fake_llms(
         [tool_call('get_reservation', {'code': '1234'}), AIMessage('borrador 1'), AIMessage('borrador 2')],
-        [AIMessage('Tu reserva...'), AIMessage('¡De nada!')],
+        [AIMessage('A las 21:00.'), AIMessage('Para 4 personas.')],
     )
     thread = new_thread()
 
-    gs.ask(ReceivedMessage(thread_id=thread, message='¿Qué tiene mi reserva 1234?'))
+    gs.ask(ReceivedMessage(thread_id=thread, message='¿A qué hora es mi reserva 1234?'))
+    gs.ask(ReceivedMessage(thread_id=thread, message='¿Y para cuántas personas es?'))
+
+    prompt = data_section(answer.calls[1])
+    assert '[Consulta anterior: get_reservation]' in prompt
+    assert 'Laura Gómez' in prompt
+    assert '[Consulta de esta pregunta' not in prompt
+
+
+def test_failed_tool_result_of_an_earlier_question_is_left_out(gs, fake_llms, fake_mcp):
+    _, answer = fake_llms(
+        [tool_call('get_reservation', {'code': '1234'}), AIMessage('b1'), AIMessage('b2')],
+        [AIMessage('El sistema no responde.'), AIMessage('r2')],
+    )
+    thread = new_thread()
+    fake_mcp.down = True
+
+    gs.ask(ReceivedMessage(thread_id=thread, message='¿Y mi reserva 1234?'))
+    fake_mcp.down = False
+    gs.ask(ReceivedMessage(thread_id=thread, message='¿Tenéis terraza?'))
+
+    assert 'no responde ahora mismo' in system_prompt(answer.calls[0])  # this question: the error is shown
+    assert 'no responde ahora mismo' not in system_prompt(answer.calls[1])  # next question: left out
+    assert 'DATOS:\n(ninguno)' in system_prompt(answer.calls[1])
+
+
+def test_only_the_last_earlier_tool_results_are_kept(gs, fake_llms, monkeypatch):
+    monkeypatch.setattr(gs, 'PREVIOUS_TOOL_RESULTS', 2)
+    codes = ['1111', '2222', '3333']
+    router_replies = []
+    for code in codes:
+        router_replies += [tool_call('get_reservation', {'code': code}), AIMessage('b')]
+    _, answer = fake_llms(router_replies + [AIMessage('b')], [AIMessage('r')] * 4)
+    thread = new_thread()
+
+    for code in codes:
+        gs.ask(ReceivedMessage(thread_id=thread, message=f'¿Y la reserva {code}?'))
     gs.ask(ReceivedMessage(thread_id=thread, message='Gracias'))
 
-    assert 'DATOS:\n(ninguno)' in system_prompt(answer.calls[1])
+    assert data_section(answer.calls[3]).count('[Consulta anterior: get_reservation]') == 2
+
+
+def test_prompts_ask_for_the_code_when_it_is_missing(gs):
+    # Router: without a code it must not call get_reservation; answer: it asks for the code instead
+    assert 'Sin código no la uses' in gs.router_system_prompt().content
+    assert 'pídeles su código de reserva de 4 cifras' in gs.ANSWER_SYSTEM_PROMPT
+
+
+def test_answer_prompt_asks_for_plain_text(gs):
+    # The web chat draws replies as plain text: "**4 personas**" would show the asterisks
+    assert 'sin Markdown' in gs.ANSWER_SYSTEM_PROMPT
+
+
+def test_answer_prompt_knows_today(gs, fake_llms):
+    # Without it the answer LLM turns "el sábado que viene" into its own guess, not the tool's date
+    _, answer = fake_llms([AIMessage('b')], [AIMessage('r')])
+
+    gs.ask(ReceivedMessage(thread_id=new_thread(), message='hola'))
+
+    assert f"Hoy es {gs.today()['weekday']} {gs.today()['date']}" in system_prompt(answer.calls[0])

@@ -37,6 +37,8 @@ services:
     build:
       context: .
       dockerfile: .docker/mcp/Dockerfile
+    # Local only: restarts the MCP when mcp_server/ changes (like --reload in app). The image's CMD has no reload.
+    command: watchfiles --filter python "python -m mcp_server.main" mcp_server
     env_file:
       - .env
     ports:
