@@ -51,6 +51,11 @@ LLM_MAX_RETRIES = int(os.getenv('LLM_MAX_RETRIES', '1'))
 # Tool results of earlier questions the answer node still sees: a reservation looked up before
 # answers "¿y para cuántas personas era?" without asking the MCP again
 PREVIOUS_TOOL_RESULTS = 5
+# Memory sent to the LLMs: only the last N questions, each with its tool calls and its reply.
+# Supabase keeps the whole conversation; this only bounds the prompt (cost, latency, context limit).
+MEMORY_MAX_TURNS = int(os.getenv('MEMORY_MAX_TURNS', '10'))
+if MEMORY_MAX_TURNS < 1:
+    raise ValueError(f'MEMORY_MAX_TURNS must be 1 or more (got {MEMORY_MAX_TURNS})')
 
 EMPTY_REPLY = 'Perdona, no he podido generar una respuesta. ¿Puedes repetir la pregunta?'
 
@@ -105,10 +110,19 @@ def router_system_prompt() -> SystemMessage:
     return SystemMessage(ROUTER_SYSTEM_PROMPT.format(**today()))
 
 
+def recent(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """The last MEMORY_MAX_TURNS questions and everything after each one. Cutting right at a question
+    never leaves a tool result without the tool call that asked for it (the API rejects that)."""
+    questions = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    if len(questions) <= MEMORY_MAX_TURNS:
+        return messages
+    return messages[questions[-MEMORY_MAX_TURNS]:]
+
+
 def router_node(state: State) -> State:
     """The graph gateway: the LLM decides whether a tool is needed (tools_condition reads its tool_calls)"""
     # The system prompt is not saved in memory: it is rebuilt each turn with the current date
-    response: BaseMessage = llm.invoke([router_system_prompt(), *state['messages']])
+    response: BaseMessage = llm.invoke([router_system_prompt(), *recent(state['messages'])])
 
     return {'messages': [response]}
 
@@ -148,7 +162,7 @@ def answer_node(state: State) -> State:
     # It is replaced by the final answer so the memory keeps one reply per question.
     draft = messages[-1]
     removals = [RemoveMessage(id=draft.id)] if isinstance(draft, AIMessage) and not draft.tool_calls else []
-    history = messages[:-1] if removals else messages
+    history = recent(messages[:-1] if removals else messages)
 
     # DATOS = tool results (this question's and earlier good ones) + this turn's RAG context
     last_question = max(i for i, m in enumerate(history) if isinstance(m, HumanMessage))
