@@ -7,6 +7,8 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from mcp.server import MCPServer
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from mcp_server.application import use_cases
 
@@ -50,6 +52,14 @@ def restaurant_info() -> dict:
         'phone': '961 234 567',
         'phone_hours': 'martes a domingo, 11:00-23:30',
     }
+
+
+@mcp.custom_route('/health', methods=['GET'], include_in_schema=False)
+async def health(request: Request) -> JSONResponse:
+    """Liveness check for docker-compose and the cloud. Lists the loaded tools: a server running
+    old code (e.g. without get_reservation) shows it here, before the agent hits "Unknown tool"."""
+    tools = sorted(tool.name for tool in await mcp.list_tools())
+    return JSONResponse({'status': 'ok', 'server': mcp.name, 'tools': tools})
 
 
 if __name__ == '__main__':

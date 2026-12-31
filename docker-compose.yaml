@@ -29,7 +29,7 @@ services:
       - ./app:/code/app
     depends_on:
       mcp:
-        condition: service_started
+        condition: service_healthy
       provision:
         condition: service_completed_successfully
 
@@ -45,3 +45,10 @@ services:
       - "8081:8000"
     volumes:
       - ./mcp_server:/code/mcp_server
+    # The image has no curl: Python checks GET /health
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
